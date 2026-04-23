@@ -1,7 +1,5 @@
 import { db, logAgent } from '@/lib/supabase'
 import { ask } from '@/lib/claude'
-import { writeFileSync, mkdirSync } from 'fs'
-import { join } from 'path'
 
 export async function runPreviewAgent(leadId: string): Promise<string | null> {
   const { data: lead, error } = await db
@@ -15,29 +13,27 @@ export async function runPreviewAgent(leadId: string): Promise<string | null> {
   await db.from('leads').update({ status: 'preview_building' }).eq('id', leadId)
   await logAgent(leadId, 'preview', 'Starting preview site generation')
 
-  // Ask Claude to write the full personalized website HTML
   const prompt = buildPrompt(lead)
   const html = await ask(prompt)
 
-  // Clean up in case Claude wraps in markdown
   const cleanHtml = html
     .replace(/^```html\n?/, '')
     .replace(/^```\n?/, '')
     .replace(/\n?```$/, '')
     .trim()
 
-  // Slug from business name
   const slug = lead.name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '')
 
-  // Write to public/previews/<slug>/index.html
-  const dir = join(process.cwd(), 'public', 'previews', slug)
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'index.html'), cleanHtml)
+  // Store HTML in Supabase — no filesystem writes needed on Vercel
+  await db
+    .from('leads')
+    .update({ preview_html: cleanHtml })
+    .eq('id', leadId)
 
-  const previewUrl = `${process.env.PREVIEW_BASE_URL}/previews/${slug}`
+  const previewUrl = `${process.env.PREVIEW_BASE_URL}/previews/${slug}?id=${leadId}`
 
   await db
     .from('leads')
